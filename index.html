@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>AEDブロック崩し</title>
+<style>
+body { margin:0; font-family: Arial, sans-serif; background:#eef; text-align:center; }
+canvas { background:#022; display:block; margin:0 auto; border-radius:8px; touch-action:none; }
+#info { padding:10px; font-size:16px; color:#022; max-height:100px; overflow-y:auto; }
+#controls { margin:10px; }
+button { padding:10px 14px; font-size:16px; cursor:pointer; border-radius:8px; border:0; background:#ff6b6b; color:#fff; }
+.overlay{position:fixed;left:0;top:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.5)}
+.panel{background:#fff;padding:18px;border-radius:10px;max-width:90%;text-align:center;overflow-wrap:break-word;}
+</style>
+</head>
+<body>
+<div id="controls">
+<button id="startBtn">ゲーム開始</button>
+<span style="margin-left:12px;color:#333">得点: <span id="scoreEl">0</span></span>
+<span style="margin-left:12px;color:#333">残機: <span id="livesEl">3</span></span>
+<span style="margin-left:12px;color:#333">ステージ: <span id="levelEl">1</span></span>
+</div>
+<canvas id="gameCanvas"></canvas>
+<div id="info">ブロックを崩してAEDの豆知識をみにつけよう！</div>
+<footer>学びながら遊べるAEDブロック崩し</footer>
+
+<div id="overlay" class="overlay" style="display:none">
+  <div class="panel" id="overlayPanel"></div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('scoreEl');
+const livesEl = document.getElementById('livesEl');
+const levelEl = document.getElementById('levelEl');
+const overlay = document.getElementById('overlay');
+const overlayPanel = document.getElementById('overlayPanel');
+const infoEl = document.getElementById('info');
+
+let paddleWidth, paddleHeight = 26;
+let paddleX;
+let ballRadius = 8, x, y, dx, dy;
+let rightPressed = false, leftPressed = false;
+let brickRowCount, brickColumnCount;
+let brickWidth, brickHeight = 26, brickPadding = 8;
+let brickOffsetTop = 60, brickOffsetLeft = 36;
+let bricks = [], score = 0, lives = 3, running = false, level = 1;
+
+const TIPS = [
+"AEDは赤以外もある",
+"電源ボタンでなくふたを開けると自動的に電源が入る機種もある",
+"AEDは現在8社から約20種類",
+"ペースメーカーがあっても貼る場所を少しずらせばOK",
+"水があっても胸が濡れていなければ大丈夫",
+"使用中は触らない",
+"丸亀製麺のロードサイド店にはAEDが設置されてる店舗もある",
+"リンガーハットのロードサイド店にはAEDが設置されてる店舗もある",
+"AED使用で重要なのはガイダンスをよく聞くこと",
+"AEDは心臓を止める機械",
+"ショック不要になる心停止もある",
+"意外と歯科医院に置いてある",
+"意外と銀行に置いてある",
+"意外と24時間スポーツジムに置いてある",
+"全てのコンビニに設置されてるわけでは無い",
+"電気ショック後は直ちに心肺蘇生を行う",
+"AEDフランスではDAE",
+"胸骨圧迫のリズムはパプリカのリズムで",
+"AEDは反応・呼吸共にない人にしか使えない",
+"AEDの前後に胸骨圧迫",
+"妊婦さんにもAEDは使える",
+"小学生以上は大人用から小学生用のパッドを使う",
+"AEDにはパッドが別れてない一体型パッドもある",
+"AEDは音声ガイドに従うのが一番",
+"初めてAEDが設置された駅は御茶ノ水駅",
+"初めてコンビニにAEDを設置した自治体は静岡県三島市",
+"心肺蘇生とAEDはセット",
+"日本で1番最初にAEDを使用した医療従事者以外の人はCA",
+"世界で1番最初にAEDを使用した医療従事者以外の人はラスベガスカジノの警備員"
+];
+
+function resizeCanvas(){
+  canvas.width = window.innerWidth*0.95;
+  canvas.height = window.innerHeight*0.55;
+  paddleWidth = canvas.width * 0.17;
+  brickWidth = canvas.width / 7 - brickPadding;
+  paddleX = (canvas.width - paddleWidth)/2;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function initBricks(){
+  bricks = [];
+  brickRowCount = 3 + Math.floor(level/2);
+  brickColumnCount = 6 + Math.floor(level/2);
+  for(let c=0;c<brickColumnCount;c++){
+    bricks[c] = [];
+    for(let r=0;r<brickRowCount;r++){
+      bricks[c][r]={ x:0, y:0, status:1, tip:TIPS[(c*brickRowCount+r)%TIPS.length] };
+    }
+  }
+}
+
+function resetBall(){
+  x = canvas.width/2;
+  y = canvas.height - 80;
+  let speed = 3 + level*0.5;
+  dx = speed*(Math.random()<0.5?-1:1);
+  dy = -speed;
+}
+
+function drawPaddle(){
+  const px=paddleX, py=canvas.height-paddleHeight-10, r=8;
+  ctx.fillStyle='#d64545';
+  roundRect(ctx,px,py,paddleWidth,paddleHeight,r,true,false);
+  ctx.fillStyle='#fff'; ctx.font='bold 14px system-ui';
+  ctx.textAlign='center'; ctx.fillText('AED', px+paddleWidth/2, py+paddleHeight/2+5);
+}
+
+function drawBall(){
+  ctx.beginPath();
+  ctx.arc(x,y,ballRadius,0,Math.PI*2);
+  ctx.fillStyle='#fff7cc'; ctx.fill(); ctx.closePath();
+}
+
+function drawBricks(){
+  for(let c=0;c<brickColumnCount;c++){
+    for(let r=0;r<brickRowCount;r++){
+      const b=bricks[c][r]; if(!b||b.status!==1) continue;
+      b.x=(c*(brickWidth+brickPadding))+brickOffsetLeft;
+      b.y=(r*(brickHeight+brickPadding))+brickOffsetTop;
+      ctx.fillStyle=['#f28b82','#ffd166','#c3f584','#9be7ff','#bdb2ff','#ffc6ff'][r%6];
+      roundRect(ctx,b.x,b.y,brickWidth,brickHeight,6,true,false);
+      ctx.fillStyle='#082'; ctx.font='12px system-ui'; ctx.textAlign='left';
+      ctx.fillText('豆知識', b.x+8, b.y+brickHeight/2+5);
+    }
+  }
+}
+
+function roundRect(ctx,x,y,w,h,r,fill,stroke){
+  ctx.beginPath(); ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+  if(fill) ctx.fill(); if(stroke) ctx.stroke();
+}
+
+function collisionDetection(){
+  for(let c=0;c<brickColumnCount;c++){
+    for(let r=0;r<brickRowCount;r++){
+      const b=bricks[c][r]; if(!b||b.status!==1) continue;
+      if(x>b.x&&x<b.x+brickWidth&&y>b.y&&y<b.y+brickHeight){
+        dy=-dy; b.status=0; score+=10; showTip(b.tip); updateUI();
+        if(allBlocksCleared()) stageClear();
+      }
+    }
+  }
+}
+
+function drawLoop(){
+  if(!running) return;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  drawBricks(); drawBall(); drawPaddle();
+  x+=dx; y+=dy;
+  if(x+dx>canvas.width-ballRadius||x+dx<ballRadius) dx=-dx;
+  if(y+dy<ballRadius) dy=-dy;
+  else if(y+dy>canvas.height-ballRadius){
+    const py=canvas.height-paddleHeight-10;
+    if(y+ballRadius>=py && x>paddleX && x<paddleX+paddleWidth){
+      const hitPos = (x-(paddleX+paddleWidth/2))/(paddleWidth/2);
+      dx = hitPos*(4+level/2); dy=-Math.abs(dy); y=py-ballRadius-1;
+    } else { lives--; updateUI();
+      if(lives<=0){ gameOver(); return; } else resetBall();
+    }
+  }
+  collisionDetection();
+  requestAnimationFrame(drawLoop);
+}
+
+function showTip(tip){infoEl.textContent='💡豆知識: '+tip;}
+function allBlocksCleared(){for(let c=0;c<brickColumnCount;c++){for(let r=0;r<brickRowCount;r++){if(bricks[c][r]&&bricks[c][r].status===1) return false;}}return true;}
+function updateUI(){scoreEl.textContent=score;livesEl.textContent=lives;levelEl.textContent=level;}
+
+function startGame(){running=true;score=0;lives=3;level=1;initBricks();resetBall();updateUI();drawLoop();}
+function gameOver(){running=false; overlayPanel.innerHTML='ゲームオーバー<br><button onclick="startGame(); overlay.style.display=\'none\';">もう一度</button>'; overlay.style.display='flex';}
+function stageClear(){running=false; overlayPanel.innerHTML='ステージクリア！<br><button onclick="nextStage(); overlay.style.display=\'none\';">次のステージ</button>'; overlay.style.display='flex';}
+function nextStage(){level++; initBricks(); resetBall(); running=true; updateUI(); drawLoop();}
+
+document.addEventListener('mousemove',(e)=>{ const rect=canvas.getBoundingClientRect(); paddleX=Math.max(0,Math.min(canvas.width-paddleWidth,e.clientX-rect.left-paddleWidth/2)); });
+document.addEventListener('touchmove',(e)=>{ e.preventDefault(); const t=e.touches[0]; const rect=canvas.getBoundingClientRect(); paddleX=Math.max(0,Math.min(canvas.width-paddleWidth,t.clientX-rect.left-paddleWidth/2)); }, {passive:false});
+document.addEventListener('keydown',(e)=>{ if(e.key==='ArrowRight') rightPressed=true; if(e.key==='ArrowLeft') leftPressed=true; if(e.key===' '&&!running) startGame(); });
+document.addEventListener('keyup',(e)=>{ if(e.key==='ArrowRight') rightPressed=false; if(e.key==='ArrowLeft') leftPressed=false; });
+document.getElementById('startBtn').addEventListener('click', startGame);
+</script>
+</body>
+</html>
